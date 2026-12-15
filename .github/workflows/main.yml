@@ -9,34 +9,76 @@ on:
 jobs:
   build:
     runs-on: macos-15
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Extract Starter ZIP
+        run: |
+          set -e
+          ZIP_FILE=$(find . -maxdepth 1 -iname "BLUESTACKS-iOS-Starter.zip" -print -quit)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: BLUESTACKS-iOS-Starter.zip not found!"
+            exit 1
+          fi
+
+          mkdir -p project
+          unzip -o "$ZIP_FILE" -d project
+
+          echo "ZIP extracted successfully"
+          find project -name project.yml
 
       - name: Install XcodeGen
         run: brew install xcodegen
 
-      - name: Generate Xcode project
-        run: xcodegen generate
+      - name: Generate Xcode Project
+        run: |
+          set -e
+          PROJECT_YML=$(find project -name project.yml -print -quit)
+
+          if [ -z "$PROJECT_YML" ]; then
+            echo "ERROR: project.yml not found!"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_YML")
+          cd "$PROJECT_DIR"
+          xcodegen generate
+          echo "PROJECT_DIR=$PWD" >> "$GITHUB_ENV"
 
       - name: Build iOS
         run: |
+          set -e
+          cd "$PROJECT_DIR"
+
           xcodebuild \
             -project BLUESTACKS-GEGAFF.xcodeproj \
             -scheme BLUESTACKS-GEGAFF \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build \
+            -derivedDataPath "$GITHUB_WORKSPACE/build" \
             CODE_SIGNING_ALLOWED=YES \
             build
 
       - name: Package IPA
         run: |
-          mkdir -p Payload
-          cp -R build/Build/Products/Release-iphoneos/*.app Payload/
-          mkdir -p output
-          zip -r output/BLUESTACKS-GEGAFF.ipa Payload
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos \
+            -maxdepth 1 -name "*.app" -print -quit)
 
-      - uses: actions/upload-artifact@v4
+          if [ -z "$APP" ]; then
+            echo "ERROR: App not found!"
+            exit 1
+          fi
+
+          mkdir -p Payload output
+          cp -R "$APP" Payload/
+          zip -qr output/BLUESTACKS-GEGAFF.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
         with:
           name: BLUESTACKS-GEGAFF-unsigned-IPA
           path: output/BLUESTACKS-GEGAFF.ipa
