@@ -4,19 +4,22 @@ name: Build BLUESTACKS-GEGAFF IPA
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Extract Starter ZIP
+        shell: bash
         run: |
           set -e
+
           ZIP_FILE=$(find . -maxdepth 1 -iname "BLUESTACKS-iOS-Starter.zip" -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
@@ -25,17 +28,19 @@ jobs:
           fi
 
           mkdir -p project
-          unzip -o "$ZIP_FILE" -d project
+          unzip -oq "$ZIP_FILE" -d project
 
           echo "ZIP extracted successfully"
-          find project -name project.yml
+          find project -maxdepth 4 -type f | head -100
 
       - name: Install XcodeGen
         run: brew install xcodegen
 
       - name: Generate Xcode Project
+        shell: bash
         run: |
           set -e
+
           PROJECT_YML=$(find project -name project.yml -print -quit)
 
           if [ -z "$PROJECT_YML" ]; then
@@ -44,13 +49,24 @@ jobs:
           fi
 
           PROJECT_DIR=$(dirname "$PROJECT_YML")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
           cd "$PROJECT_DIR"
           xcodegen generate
-          echo "PROJECT_DIR=$PWD" >> "$GITHUB_ENV"
 
-      - name: Build iOS
+          ls -la
+
+      - name: Check Xcode Scheme
         run: |
-          set -e
+          cd "$PROJECT_DIR"
+          xcodebuild -list \
+            -project BLUESTACKS-GEGAFF.xcodeproj
+
+      - name: Build iOS Application
+        shell: bash
+        run: |
+          set -o pipefail
+
           cd "$PROJECT_DIR"
 
           xcodebuild \
@@ -58,27 +74,37 @@ jobs:
             -scheme BLUESTACKS-GEGAFF \
             -configuration Release \
             -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath "$GITHUB_WORKSPACE/build" \
-            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
             build
 
       - name: Package IPA
+        shell: bash
         run: |
           set -e
+
           APP=$(find build/Build/Products/Release-iphoneos \
             -maxdepth 1 -name "*.app" -print -quit)
 
           if [ -z "$APP" ]; then
-            echo "ERROR: App not found!"
+            echo "ERROR: Built app not found!"
             exit 1
           fi
 
           mkdir -p Payload output
           cp -R "$APP" Payload/
+
+          cd "$GITHUB_WORKSPACE"
           zip -qr output/BLUESTACKS-GEGAFF.ipa Payload
 
-      - name: Upload IPA
+          echo "IPA created successfully"
+
+      - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: BLUESTACKS-GEGAFF-unsigned-IPA
           path: output/BLUESTACKS-GEGAFF.ipa
+          if-no-files-found: error
+          retention-days: 7
